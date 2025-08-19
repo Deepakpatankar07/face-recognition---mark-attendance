@@ -305,99 +305,77 @@
 
 
 
-
 import React, { useEffect, useRef, useState } from "react";
 import * as faceapi from "face-api.js";
-import api from "@/utils/api";
 
-export default function FaceCompare({ onMarked }) {
+const FaceRecognition = ({ setDescriptor }) => {
   const videoRef = useRef(null);
-  const [labeledDescriptors, setLabeledDescriptors] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [result, setResult] = useState("");
+  const [msg, setMsg] = useState("");
 
-  // Start webcam once
   useEffect(() => {
-    navigator.mediaDevices.getUserMedia({ video: {} })
-      .then((stream) => { if (videoRef.current) videoRef.current.srcObject = stream; })
-      .catch((err) => console.error("Camera error:", err));
-  }, []);
+    // Load models
+    const loadModels = async () => {
+      const MODEL_URL = "/models";
+      await Promise.all([
+        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+      ]);
+      console.log("✅ Face models loaded");
 
-  // Load users & build descriptors once
-  useEffect(() => {
-    let isMounted = true;
-    const load = async () => {
-      try {
-        const { data: users } = await api.get("/api/users");
-        const descriptors = users
-          .filter(u => Array.isArray(u.faceDescriptor) && u.faceDescriptor.length)
-          .map(u => new faceapi.LabeledFaceDescriptors(
-            // Keep the id in label for easy extraction
-            `${u._id}::${u.name}::${u.aadhaar}`,
-            [new Float32Array(u.faceDescriptor)]
-          ));
-        if (isMounted) setLabeledDescriptors(descriptors);
-      } catch (e) {
-        console.error("Load users error:", e);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
+      // Start camera
+      navigator.mediaDevices
+        .getUserMedia({ video: {} })
+        .then((stream) => {
+          if (videoRef.current) videoRef.current.srcObject = stream;
+        })
+        .catch((err) => console.error("Camera error:", err));
     };
-    load();
-    return () => { isMounted = false; };
+
+    loadModels();
   }, []);
 
-  const compare = async () => {
-    if (!labeledDescriptors.length) {
-      setResult("⚠️ No user descriptors loaded");
+  const captureFace = async () => {
+    if (!videoRef.current) return;
+
+    const detection = await faceapi
+      .detectSingleFace(videoRef.current)
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+
+    if (!detection) {
+      setMsg("⚠️ No face detected, try again.");
       return;
     }
-    try {
-      const live = await faceapi
-        .detectSingleFace(videoRef.current)
-        .withFaceLandmarks()
-        .withFaceDescriptor();
 
-      if (!live) {
-        setResult("⚠️ No face detected");
-        return;
-      }
+    const descriptorArray = Array.from(detection.descriptor);
 
-      const matcher = new faceapi.FaceMatcher(labeledDescriptors);
-      const bestMatch = matcher.findBestMatch(live.descriptor);
-
-      setResult(bestMatch.toString()); // e.g. "64fb...::Alice::123... (distance: 0.42)"
-
-      if (bestMatch.label !== "unknown") {
-        const [userId] = bestMatch.label.split("::");
-        const { data } = await api.post("/api/attendance/mark", { userId });
-        if (data?.success) {
-          onMarked?.(data.record); // let parent update UI
-          alert(
-            data.duplicate
-              ? `ℹ️ Already marked for today: ${data.record.userId.name}`
-              : `✅ Attendance marked: ${data.record.userId.name}`
-          );
-        }
-      }
-    } catch (e) {
-      console.error("Compare error:", e);
-      setResult("❌ Error during comparison");
-    }
+    console.log("✅ Face descriptor captured:", descriptorArray);
+    setDescriptor(descriptorArray); // ✅ update parent state
+    setMsg("✅ Face captured successfully!");
   };
 
   return (
-    <div className="face-compare-container">
-      <h2 className="font-semibold mb-2">Face Compare</h2>
-      <video ref={videoRef} autoPlay muted width="480" height="360" className="video-stream" />
+    <div className="face-recognition-container">
+      <video
+        ref={videoRef}
+        autoPlay
+        muted
+        width="480"
+        height="360"
+        className="video-stream"
+      />
       <button
-        onClick={compare}
-        disabled={loading}
+        onClick={captureFace}
         className="bg-blue-600 text-white px-4 py-2 rounded mt-2"
       >
-        {loading ? "Loading..." : "Compare Face"}
+        Capture Face
       </button>
-      {result && <p className="mt-2 text-sm">{result}</p>}
+      <p className="text-sm mt-1">{msg}</p>
     </div>
   );
-}
+};
+
+export default FaceRecognition;
+
+
